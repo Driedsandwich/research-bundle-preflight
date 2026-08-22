@@ -1,0 +1,6 @@
+__pycache__/
+*.py[cod]
+*.zip
+*.log
+preflight-report.json
+.DS_Store
