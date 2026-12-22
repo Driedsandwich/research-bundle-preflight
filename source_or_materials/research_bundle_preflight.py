@@ -27,6 +27,8 @@ from typing import Any, Iterable, Iterator, Sequence
 TOOL_NAME = "research-bundle-preflight"
 REPORT_SCHEMA = "research-bundle-preflight-report-v1"
 DEFAULT_MAX_TEXT_BYTES = 2_000_000
+DEFAULT_MAX_UNPACKED_BYTES = 4 * 1024**3
+MAX_ARCHIVE_MEMBERS = 100_000
 TEXT_SUFFIXES = {
     ".cfg", ".conf", ".csv", ".env", ".ini", ".json", ".jsonl", ".log",
     ".md", ".py", ".rst", ".sh", ".toml", ".tsv", ".txt", ".yaml", ".yml",
@@ -139,7 +141,9 @@ def find_common_root(root: Path) -> Path:
     return root
 
 
-def safe_extract_zip(source: Path, destination: Path) -> tuple[ArchiveChecks, list[Finding]]:
+def safe_extract_zip(
+    source: Path, destination: Path, max_unpacked_bytes: int = DEFAULT_MAX_UNPACKED_BYTES
+) -> tuple[ArchiveChecks, list[Finding]]:
     checks = ArchiveChecks(performed=True)
     findings: list[Finding] = []
     seen: set[str] = set()
@@ -147,6 +151,25 @@ def safe_extract_zip(source: Path, destination: Path) -> tuple[ArchiveChecks, li
     with zipfile.ZipFile(source) as archive:
         infos = archive.infolist()
         checks.member_count = len(infos)
+        # Decided from the directory, before any member is decompressed. zipfile never
+        # yields more than the declared size, so an understated size fails the CRC check.
+        unpacked = sum(info.file_size for info in infos)
+        limit = min(max_unpacked_bytes, shutil.disk_usage(destination).free)
+        if unpacked > limit or len(infos) > MAX_ARCHIVE_MEMBERS:
+            findings.append(
+                Finding(
+                    code="ARCHIVE_TOO_LARGE",
+                    severity="HIGH",
+                    path=source.name,
+                    line=None,
+                    message=(
+                        f"Archive was not inspected: {len(infos)} members, {unpacked} bytes unpacked; "
+                        f"the limits are {MAX_ARCHIVE_MEMBERS} members and {limit} bytes "
+                        "(--max-unpacked-bytes, or free temporary space if that is smaller)."
+                    ),
+                )
+            )
+            return checks, findings
         for info in infos:
             name = normalized_zip_name(info.filename)
             if unsafe_archive_path(name):
@@ -307,7 +330,10 @@ def parse_nullable_int(value: Any) -> int | None:
     text = str(value).strip()
     if not text or text.lower() in {"null", "none", "n/a"}:
         return None
-    return int(text)
+    try:
+        return int(text)
+    except ValueError:
+        raise ValueError("size field is not an integer") from None
 
 
 def parse_nullable_sha(value: Any) -> str | None:
@@ -521,9 +547,12 @@ def run_scan(
     manifest: str | None,
     max_text_bytes: int,
     strict_emails: bool,
+    max_unpacked_bytes: int = DEFAULT_MAX_UNPACKED_BYTES,
 ) -> dict[str, Any]:
     if max_text_bytes < 0:
         raise ValueError("--max-text-bytes must be zero or greater")
+    if max_unpacked_bytes < 0:
+        raise ValueError("--max-unpacked-bytes must be zero or greater")
     if input_path.is_symlink():
         raise ValueError("Input path must not be a symbolic link")
     if not input_path.exists():
@@ -538,7 +567,7 @@ def run_scan(
         if input_path.is_file():
             if not zipfile.is_zipfile(input_path):
                 raise ValueError("File input must be a ZIP archive")
-            archive_checks, archive_findings = safe_extract_zip(input_path, temp_root)
+            archive_checks, archive_findings = safe_extract_zip(input_path, temp_root, max_unpacked_bytes)
             findings.extend(archive_findings)
             scan_root = find_common_root(temp_root)
         elif input_path.is_dir():
@@ -548,7 +577,7 @@ def run_scan(
 
         scanned_files = 0
         scanned_text_files = 0
-        if not any(f.code in {"UNSAFE_ARCHIVE_PATH", "DUPLICATE_ARCHIVE_NAME", "ARCHIVE_SYMLINK", "ENCRYPTED_ARCHIVE_ENTRY", "ZIP_CRC_FAILURE"} for f in findings):
+        if not any(f.code in {"UNSAFE_ARCHIVE_PATH", "DUPLICATE_ARCHIVE_NAME", "ARCHIVE_SYMLINK", "ENCRYPTED_ARCHIVE_ENTRY", "ZIP_CRC_FAILURE", "ARCHIVE_TOO_LARGE"} for f in findings):
             for linked_path in sorted(scan_root.rglob("*")):
                 if linked_path.is_symlink():
                     findings.append(
@@ -626,6 +655,12 @@ def parser() -> argparse.ArgumentParser:
         help=f"Maximum size of a file scanned as text (default: {DEFAULT_MAX_TEXT_BYTES}).",
     )
     result.add_argument(
+        "--max-unpacked-bytes",
+        type=int,
+        default=DEFAULT_MAX_UNPACKED_BYTES,
+        help=f"Refuse a ZIP that would unpack to more than this (default: {DEFAULT_MAX_UNPACKED_BYTES}).",
+    )
+    result.add_argument(
         "--strict-emails",
         action="store_true",
         help="Report email addresses as MEDIUM-severity findings.",
@@ -641,6 +676,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             manifest=args.manifest,
             max_text_bytes=args.max_text_bytes,
             strict_emails=args.strict_emails,
+            max_unpacked_bytes=args.max_unpacked_bytes,
         )
     except (OSError, ValueError, RuntimeError, zipfile.BadZipFile) as exc:
         input_name = args.input.name or "."

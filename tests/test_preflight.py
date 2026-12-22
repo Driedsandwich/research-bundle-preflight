@@ -116,6 +116,44 @@ class PreflightTests(unittest.TestCase):
             self.assertEqual(report["status"], "FAIL")
             self.assertTrue(any(item["code"] == "UNSAFE_ARCHIVE_PATH" for item in report["findings"]))
 
+    def test_oversized_archive_is_refused_before_unpacking(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_name:
+            archive = Path(temp_name) / "large.zip"
+            with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as handle:
+                handle.writestr("zeros.bin", b"\0" * 5_000_000)
+            with (
+                mock.patch.object(zipfile.ZipFile, "testzip") as crc,
+                mock.patch.object(zipfile.ZipFile, "open") as member,
+            ):
+                report = preflight.run_scan(archive, None, 2_000_000, False, max_unpacked_bytes=4_999_999)
+            crc.assert_not_called()
+            member.assert_not_called()
+            self.assertEqual(report["status"], "FAIL")
+            self.assertEqual([f["code"] for f in report["findings"]], ["ARCHIVE_TOO_LARGE"])
+            allowed = preflight.run_scan(archive, None, 2_000_000, False, max_unpacked_bytes=5_000_000)
+            self.assertEqual(allowed["status"], "PASS")
+
+    def test_too_many_members_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_name:
+            archive = Path(temp_name) / "many.zip"
+            with zipfile.ZipFile(archive, "w") as handle:
+                for index in range(4):
+                    handle.writestr(f"{index}.txt", "x")
+            with mock.patch.object(preflight, "MAX_ARCHIVE_MEMBERS", 3):
+                report = preflight.run_scan(archive, None, 2_000_000, False)
+            self.assertEqual([f["code"] for f in report["findings"]], ["ARCHIVE_TOO_LARGE"])
+
+    def test_bad_manifest_size_is_reported_without_its_value(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_name:
+            root = Path(temp_name)
+            (root / "a.txt").write_text("x", encoding="utf-8")
+            (root / "PACKAGE_MANIFEST.json").write_text(
+                json.dumps([{"path": "a.txt", "size": "misplaced value"}]), encoding="utf-8"
+            )
+            report = preflight.run_scan(root, None, 2_000_000, False)
+            self.assertEqual(report["manifest_checks"]["malformed_rows"], 1)
+            self.assertNotIn("misplaced", json.dumps(report))
+
     def test_secret_pattern_fails_and_redacts(self) -> None:
         with tempfile.TemporaryDirectory() as temp_name:
             root = Path(temp_name) / "source"
