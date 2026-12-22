@@ -5,6 +5,7 @@ A dependency-free Python command-line tool for checking a research ZIP or direct
 It is designed to catch a narrow set of expensive, easy-to-miss release defects:
 
 - unsafe ZIP paths, duplicate members, symbolic links in ZIPs or scanned directories, encrypted entries, and CRC failures;
+- ZIPs that would unpack to more than 4 GiB (change with `--max-unpacked-bytes`), more than the free temporary space, or more than 100,000 members, which are refused before unpacking;
 - missing files, size drift, and SHA-256 drift against a CSV or JSON manifest;
 - high-signal secret patterns in text files;
 - environment-specific user and container paths that may disclose local context;
@@ -80,7 +81,7 @@ Run the included tests:
 python -m unittest discover -s tests -v
 ```
 
-The ten-test suite covers matching CSV and JSON Manifests, a manifested ZIP extracted through a symlinked temporary-root path, path traversal, secret redaction, environment-path detection, Manifest hash drift, malformed-Manifest path privacy, duplicate Manifest paths, and directory symlinks. See `validation/TEST_REPORT.md` for the recorded release validation.
+The 13-test suite covers matching CSV and JSON Manifests, a manifested ZIP extracted through a symlinked temporary-root path, path traversal, secret redaction, environment-path detection, Manifest hash drift, malformed-Manifest path privacy, duplicate Manifest paths, directory symlinks, the unpacked-size and member limits, and malformed size fields. `validation/TEST_REPORT.md` records the 2026-08-22 release validation (ten tests); `validation/SHA256SUMS.txt` covers the current files.
 
 ## Scope and non-goals
 
