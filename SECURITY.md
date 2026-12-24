@@ -20,4 +20,4 @@ A useful private report should include:
 
 ## Security boundary
 
-The tool is a preflight scanner with intentionally limited pattern coverage. Text-pattern scanning is UTF-8-oriented, so other encodings can reduce detection coverage. A `PASS` is not a guarantee that an archive is safe, secret-free, malware-free, or legally publishable.
+The tool is a preflight scanner with intentionally limited pattern coverage. Text is searched in the encodings listed in `README.md`; others can reduce detection coverage. A `PASS` is not a guarantee that an archive is safe, secret-free, malware-free, or legally publishable.
