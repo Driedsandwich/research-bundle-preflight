@@ -7,9 +7,11 @@ It is designed to catch a narrow set of expensive, easy-to-miss release defects:
 - unsafe ZIP paths, duplicate members, symbolic links in ZIPs or scanned directories, encrypted entries, and CRC failures;
 - ZIPs that would unpack to more than 4 GiB (change with `--max-unpacked-bytes`), more than the free temporary space, or more than 100,000 members, which are refused before unpacking;
 - missing files, size drift, and SHA-256 drift against a CSV or JSON manifest;
-- high-signal secret patterns in text files;
+- high-signal secret patterns in files of any size, including binary files, UTF-16 and Shift_JIS text, and files packed in ZIP, tar, gzip, bzip2, xz, or zlib form;
 - environment-specific user and container paths that may disclose local context;
-- optional email-address detection.
+- optional email-address detection in text files.
+
+PDFs, 7z, RAR, Zstandard, Parquet, HDF5, and other formats that the standard library cannot open are listed as uninspected, as are unreadable files and archives nested more than five levels deep. The result is then `INCOMPLETE` rather than `PASS`.
 
 The report is JSON. Suspected secrets are fingerprinted and redacted rather than copied into the report.
 
@@ -42,7 +44,7 @@ python source_or_materials/research_bundle_preflight.py \
 | Code | Meaning |
 |---:|---|
 | `0` | `PASS`: no findings were detected. |
-| `1` | `PASS_WITH_FINDINGS` or `FAIL`: review the JSON report. |
+| `1` | `PASS_WITH_FINDINGS`, `INCOMPLETE`, or `FAIL`: review the JSON report. |
 | `2` | Operational error: invalid input, unreadable ZIP, or invalid arguments. |
 
 The JSON `status` field distinguishes findings from failures.
@@ -61,8 +63,9 @@ Blank size or SHA-256 values are allowed. Manifest paths must remain inside the 
 
 ## Status model
 
-- `PASS`: no findings.
+- `PASS`: no findings, and nothing is listed under `uninspected`.
 - `PASS_WITH_FINDINGS`: only non-blocking findings, such as environment-specific paths.
+- `INCOMPLETE`: no high-severity finding, but some content was not read. `uninspected` lists each path, its size, and the reason.
 - `FAIL`: a high-severity condition, such as archive traversal, a secret-like token, or manifest drift.
 
 ## Privacy-oriented behavior
@@ -81,7 +84,7 @@ Run the included tests:
 python -m unittest discover -s tests -v
 ```
 
-The 13-test suite covers matching CSV and JSON Manifests, a manifested ZIP extracted through a symlinked temporary-root path, path traversal, secret redaction, environment-path detection, Manifest hash drift, malformed-Manifest path privacy, duplicate Manifest paths, directory symlinks, the unpacked-size and member limits, and malformed size fields. `validation/TEST_REPORT.md` records the 2026-08-22 release validation (ten tests); `validation/SHA256SUMS.txt` covers the current files.
+The 27-test suite covers matching CSV and JSON Manifests, a manifested ZIP extracted through a symlinked temporary-root path, path traversal, secret redaction, environment-path detection, Manifest hash drift, malformed-Manifest path privacy, duplicate Manifest paths, directory symlinks, the unpacked-size and member limits, malformed size fields, and the window ends, encodings, packed files, and uninspected content. `validation/TEST_REPORT.md` records the 2026-08-22 release validation (ten tests); `validation/SHA256SUMS.txt` covers the current files.
 
 ## Scope and non-goals
 
@@ -89,8 +92,8 @@ This is a release preflight, not a complete security product.
 
 It does **not**:
 
-- inspect arbitrary binary formats;
-- fully inspect text encoded outside the UTF-8 family, such as UTF-16;
+- understand binary formats: it finds a secret there only when it appears literally in the bytes;
+- search text in encodings other than UTF-8, UTF-16, UTF-32 with a byte-order mark, Shift_JIS, and ISO-2022-JP;
 - detect every possible credential or personal identifier;
 - provide malware scanning;
 - establish copyright, license, privacy, or regulatory compliance;
