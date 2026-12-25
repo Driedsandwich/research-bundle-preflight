@@ -7,7 +7,7 @@ It is designed to catch a narrow set of expensive, easy-to-miss release defects:
 - unsafe ZIP paths, duplicate members, symbolic links in ZIPs or scanned directories, encrypted entries, and CRC failures;
 - ZIPs that would unpack to more than 4 GiB (change with `--max-unpacked-bytes`), more than the free temporary space, or more than 100,000 members, which are refused before unpacking;
 - missing files, size drift, and SHA-256 drift against a CSV or JSON manifest;
-- high-signal secret patterns in files of any size, including binary files, UTF-16 and Shift_JIS text, and files packed in ZIP, tar, gzip, bzip2, xz, or zlib form;
+- five high-signal secret patterns (`sk-` keys as used by OpenAI, GitHub tokens, AWS access key IDs, Slack tokens, and PEM private-key headers of the plain, RSA, EC, OpenSSH and DSA kinds; keys in other formats, such as Hugging Face or Google API keys, are not detected) in files of any size, including binary files, UTF-16 and Shift_JIS text, and files packed in ZIP, tar, gzip, bzip2, xz, or zlib form;
 - environment-specific user and container paths that may disclose local context;
 - optional email-address detection in text files.
 
